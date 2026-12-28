@@ -7,8 +7,8 @@ android {
         applicationId 'com.cedgroup.omnihub'
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName '3.0-debug'
+        versionCode 2
+        versionName '3.0.1-debug'
     }
     buildTypes { debug { debuggable true; applicationIdSuffix '.debug' } }
 }
