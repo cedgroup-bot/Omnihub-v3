@@ -8,64 +8,136 @@ import android.os.Bundle;
 import android.webkit.*;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+
 public class MainActivity extends Activity {
-    private WebView web;
-    private ValueCallback<Uri[]> upload;
-    private PermissionRequest pendingPermission;
     private static final int FILE_PICK = 41;
     private static final int MEDIA_PERMISSION = 42;
     private static final String APP_URL = "https://cedgroup-bot.github.io/Omnihub-v3/";
+
+    private WebView web;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingWebPermission;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(0xFF101827);
         getWindow().setNavigationBarColor(0xFF101827);
+
         web = new WebView(this);
+        web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
         setContentView(web);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+
+        web.setWebViewClient(new WebViewClient());
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
-                runOnUiThread(() -> {
-                    pendingPermission = request;
-                    requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, MEDIA_PERMISSION);
-                });
+                runOnUiThread(() -> handleWebPermission(request));
             }
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
-                if (upload != null) upload.onReceiveValue(null);
-                upload = cb;
-                try { startActivityForResult(params.createIntent(), FILE_PICK); return true; }
-                catch (Exception e) { upload = null; return false; }
+
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingWebPermission == request) pendingWebPermission = null;
+            }
+
+            @Override public boolean onShowFileChooser(WebView view,
+                    ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                try {
+                    startActivityForResult(params.createIntent(), FILE_PICK);
+                    return true;
+                } catch (Exception error) {
+                    fileCallback = null;
+                    Toast.makeText(MainActivity.this, "Unable to open file picker", Toast.LENGTH_SHORT).show();
+                    return false;
+                }
             }
         });
-        web.setWebViewClient(new WebViewClient());
-        if (state == null) web.loadUrl(APP_URL); else web.restoreState(state);
+
+        if (state == null) web.loadUrl(APP_URL);
+        else if (web.restoreState(state) == null) web.loadUrl(APP_URL);
     }
 
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(request, permissions, results);
-        if (request == MEDIA_PERMISSION && pendingPermission != null) {
-            boolean ok = true;
-            for (String p : pendingPermission.getResources()) {
-                if (p.contains("VIDEO_CAPTURE") && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) ok = false;
-                if (p.contains("AUDIO_CAPTURE") && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) ok = false;
+    private void handleWebPermission(PermissionRequest request) {
+        if (request.getOrigin() == null ||
+                !APP_URL.startsWith(request.getOrigin().toString())) {
+            request.deny();
+            return;
+        }
+
+        ArrayList<String> needed = new ArrayList<>();
+        for (String resource : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                    && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.CAMERA);
+            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                    && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.RECORD_AUDIO);
             }
-            if (ok) pendingPermission.grant(pendingPermission.getResources()); else pendingPermission.deny();
-            pendingPermission = null;
+        }
+
+        if (needed.isEmpty()) {
+            request.grant(request.getResources());
+        } else {
+            if (pendingWebPermission != null) pendingWebPermission.deny();
+            pendingWebPermission = request;
+            requestPermissions(needed.toArray(new String[0]), MEDIA_PERMISSION);
         }
     }
-    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == FILE_PICK && upload != null) {
-            upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
-            upload = null;
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != MEDIA_PERMISSION || pendingWebPermission == null) return;
+
+        boolean allGranted = true;
+        for (int result : grantResults) {
+            if (result != PackageManager.PERMISSION_GRANTED) allGranted = false;
+        }
+        if (allGranted) pendingWebPermission.grant(pendingWebPermission.getResources());
+        else pendingWebPermission.deny();
+        pendingWebPermission = null;
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode,
+            android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_PICK && fileCallback != null) {
+            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileCallback = null;
         }
     }
-    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
-    @Override public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        if (web != null) web.saveState(out);
+        super.onSaveInstanceState(out);
+    }
+
+    @Override public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onDestroy() {
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        if (pendingWebPermission != null) pendingWebPermission.deny();
+        if (web != null) {
+            web.stopLoading();
+            web.setWebChromeClient(null);
+            web.setWebViewClient(null);
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
 }
