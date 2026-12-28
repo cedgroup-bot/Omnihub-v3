@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.cedgroup.omnihub'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.cedgroup.omnihub'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '3.0-debug'
+    }
+    buildTypes { debug { debuggable true; applicationIdSuffix '.debug' } }
+}
